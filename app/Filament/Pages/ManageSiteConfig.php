@@ -82,9 +82,9 @@ class ManageSiteConfig extends Page implements HasForms
                         Forms\Components\Select::make('payment_method_mode')
                             ->label('Metode Pembayaran Aktif')
                             ->options([
-                                'midtrans' => 'Midtrans (Otomatis)',
+                                'xendit' => 'Xendit (Otomatis)',
                                 'manual' => 'Transfer Manual',
-                                'both' => 'Midtrans & Transfer Manual',
+                                'both' => 'Xendit & Transfer Manual',
                             ])
                             ->required()
                             ->live()

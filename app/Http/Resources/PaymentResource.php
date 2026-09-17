@@ -8,7 +8,7 @@ use Illuminate\Http\Resources\Json\JsonResource;
 class PaymentResource extends JsonResource
 {
     /**
-     * Raw Midtrans response is deliberately excluded — doc Bagian 6.7:
+     * Raw gateway response is deliberately excluded — doc Bagian 6.7:
      * never show raw_response/raw_payload unfiltered in any admin UI.
      *
      * @return array<string, mixed>
@@ -18,7 +18,7 @@ class PaymentResource extends JsonResource
         return [
             'id' => $this->id,
             'order_id' => $this->order_id,
-            'midtrans_order_id' => $this->midtrans_order_id,
+            'gateway_reference' => $this->gateway_reference,
             'transaction_id' => $this->transaction_id,
             'payment_type' => $this->payment_type,
             'method' => $this->method,
@@ -27,7 +27,7 @@ class PaymentResource extends JsonResource
             'transaction_status' => $this->transaction_status,
             'fraud_status' => $this->fraud_status,
             'va_number' => $this->va_number,
-            'qr_url' => $this->qr_url,
+            'qr_string' => $this->qr_string,
             'deeplink_url' => $this->deeplink_url,
             'payment_code' => $this->payment_code,
             'expiry_time' => $this->expiry_time,

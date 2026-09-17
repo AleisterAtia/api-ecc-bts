@@ -5,44 +5,40 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Payment;
 use App\Models\PaymentNotification;
-use App\Support\MidtransSignature;
 use App\Support\PaymentStatusSync;
+use App\Support\XenditStatusMapper;
 use Illuminate\Http\Request;
 
 class PaymentNotificationController extends Controller
 {
     public function handle(Request $request)
     {
-        $payload = $request->all();
-
-        $orderId = (string) ($payload['order_id'] ?? '');
-        $statusCode = (string) ($payload['status_code'] ?? '');
-        $grossAmount = (string) ($payload['gross_amount'] ?? '');
-        $signatureKey = (string) ($payload['signature_key'] ?? '');
-        $transactionStatus = (string) ($payload['transaction_status'] ?? '');
-        $fraudStatus = $payload['fraud_status'] ?? null;
-
-        $valid = MidtransSignature::isValid(
-            $orderId, $statusCode, $grossAmount, $signatureKey,
-            (string) config('services.midtrans.server_key'),
+        // Xendit verifies webhooks with a static per-account token in this
+        // header — not an HMAC signature like Midtrans used.
+        $valid = hash_equals(
+            (string) config('services.xendit.callback_token'),
+            (string) $request->header('x-callback-token'),
         );
 
-        $payment = Payment::where('midtrans_order_id', $orderId)->first();
+        $gatewayReference = (string) $request->input('data.payment_request_id', '');
+        $transactionStatus = (string) $request->input('data.status', '');
+
+        $payment = Payment::where('gateway_reference', $gatewayReference)->first();
 
         // Always log the notification, valid or not — audit trail regardless of outcome.
         PaymentNotification::create([
             'payment_id' => $payment?->id,
-            'midtrans_order_id' => $orderId,
+            'gateway_reference' => $gatewayReference,
             'transaction_status' => $transactionStatus,
             'signature_valid' => $valid,
-            'raw_payload' => $payload,
+            'raw_payload' => $request->all(),
             'received_at' => now(),
         ]);
 
         abort_unless($valid, 403);
         abort_unless($payment, 404);
 
-        PaymentStatusSync::apply($payment, $transactionStatus, $fraudStatus);
+        PaymentStatusSync::apply($payment, XenditStatusMapper::toInternal($transactionStatus), null);
 
         return response()->json(['received' => true]);
     }

@@ -9,8 +9,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 
 #[Fillable([
-    'order_id', 'midtrans_order_id', 'transaction_id', 'payment_type', 'method', 'channel_detail',
-    'gross_amount', 'transaction_status', 'fraud_status', 'va_number', 'qr_url',
+    'order_id', 'gateway_reference', 'transaction_id', 'payment_type', 'method', 'channel_detail',
+    'gross_amount', 'transaction_status', 'fraud_status', 'va_number', 'qr_string',
     'deeplink_url', 'payment_code', 'expiry_time', 'paid_at', 'raw_response',
     'proof_path', 'proof_original_name', 'bank_account_snapshot', 'verified_by', 'verified_at',
 ])]

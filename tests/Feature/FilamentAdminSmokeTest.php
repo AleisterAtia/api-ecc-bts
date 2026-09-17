@@ -93,7 +93,7 @@ class FilamentAdminSmokeTest extends TestCase
 
         $payment = Payment::create([
             'order_id' => $order->id,
-            'midtrans_order_id' => $order->order_no,
+            'gateway_reference' => $order->order_no,
             'transaction_id' => 'trx-'.uniqid(),
             'payment_type' => 'bank_transfer',
             'gross_amount' => 100000,

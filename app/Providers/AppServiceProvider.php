@@ -4,7 +4,7 @@ namespace App\Providers;
 
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\ServiceProvider;
-use Midtrans\Config;
+use Xendit\Configuration;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -23,9 +23,6 @@ class AppServiceProvider extends ServiceProvider
     {
         JsonResource::withoutWrapping();
 
-        Config::$serverKey = config('services.midtrans.server_key');
-        Config::$isProduction = config('services.midtrans.is_production');
-        Config::$isSanitized = true;
-        Config::$is3ds = true;
+        Configuration::setXenditKey((string) config('services.xendit.secret_key'));
     }
 }

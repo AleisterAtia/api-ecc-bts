@@ -9,13 +9,25 @@ use App\Models\Payment;
 use App\Models\SiteConfig;
 use App\Models\User;
 use App\Support\PaymentStatusSync;
+use App\Support\XenditStatusMapper;
 use Filament\Notifications\Actions\Action as FilamentAction;
 use Filament\Notifications\Notification as FilamentNotification;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
-use Midtrans\CoreApi;
-use Midtrans\Transaction;
+use Xendit\PaymentMethod\PaymentMethodApi;
+use Xendit\PaymentRequest\EWalletChannelProperties;
+use Xendit\PaymentRequest\EWalletParameters;
+use Xendit\PaymentRequest\OverTheCounterChannelProperties;
+use Xendit\PaymentRequest\OverTheCounterParameters;
+use Xendit\PaymentRequest\PaymentMethodParameters;
+use Xendit\PaymentRequest\PaymentRequestAction;
+use Xendit\PaymentRequest\PaymentRequestApi;
+use Xendit\PaymentRequest\PaymentRequestParameters;
+use Xendit\PaymentRequest\QRCodeChannelProperties;
+use Xendit\PaymentRequest\QRCodeParameters;
+use Xendit\PaymentRequest\VirtualAccountChannelProperties;
+use Xendit\PaymentRequest\VirtualAccountParameters;
 
 class PaymentController extends Controller
 {
@@ -23,10 +35,9 @@ class PaymentController extends Controller
     {
         $data = $request->validate([
             'order_no' => 'required|string|exists:orders,order_no',
-            'payment_type' => 'required|in:bank_transfer,echannel,gopay,shopeepay,qris,credit_card,cstore,manual_transfer',
+            'payment_type' => 'required|in:bank_transfer,ovo,shopeepay,qris,cstore,manual_transfer',
             'bank' => 'required_if:payment_type,bank_transfer|in:bca,bni,bri,permata',
             'store' => 'required_if:payment_type,cstore|in:indomaret,alfamart',
-            'card_token' => 'required_if:payment_type,credit_card|string',
             'bank_account_index' => 'required_if:payment_type,manual_transfer|integer|min:0',
         ]);
 
@@ -36,18 +47,20 @@ class PaymentController extends Controller
         $isManual = $data['payment_type'] === 'manual_transfer';
         $config = SiteConfig::firstOrFail();
         abort_if($isManual && ! $config->manualEnabled(), 422, 'Transfer manual sedang tidak tersedia.');
-        abort_if(! $isManual && ! $config->midtransEnabled(), 422, 'Pembayaran online sedang tidak tersedia, silakan gunakan transfer manual.');
+        abort_if(! $isManual && ! $config->xenditEnabled(), 422, 'Pembayaran online sedang tidak tersedia, silakan gunakan transfer manual.');
 
-        $midtransOrderId = $order->order_no.'-'.($order->payments()->count() + 1);
+        // Merchant-side reference we hand to Xendit as reference_id — not the
+        // lookup key for status()/cancel() (see gateway_reference on Payment).
+        $referenceId = $order->order_no.'-'.($order->payments()->count() + 1);
 
         if ($isManual) {
             $bankAccount = ($config->bank_accounts ?? [])[$data['bank_account_index']] ?? null;
             abort_unless($bankAccount, 422, 'Rekening tujuan tidak valid.');
 
-            $payment = DB::transaction(function () use ($order, $midtransOrderId, $bankAccount) {
+            $payment = DB::transaction(function () use ($order, $referenceId, $bankAccount) {
                 $payment = Payment::create([
                     'order_id' => $order->id,
-                    'midtrans_order_id' => $midtransOrderId,
+                    'gateway_reference' => $referenceId,
                     'payment_type' => 'manual_transfer',
                     'method' => 'manual',
                     'gross_amount' => $order->total,
@@ -63,37 +76,47 @@ class PaymentController extends Controller
             return new PaymentResource($payment);
         }
 
+        $customerName = $order->guest_name ?? $order->user?->name ?? 'Pelanggan';
+
         try {
-            $response = CoreApi::charge($this->chargeParams($order, $data, $midtransOrderId));
+            $response = (new PaymentRequestApi)->createPaymentRequest(
+                $referenceId,
+                null,
+                null,
+                new PaymentRequestParameters([
+                    'reference_id' => $referenceId,
+                    'amount' => (float) $order->total,
+                    'currency' => 'IDR',
+                    'description' => "Pembayaran {$order->order_no}",
+                    'payment_method' => $this->buildPaymentMethod($data, $customerName, $order),
+                ])
+            );
         } catch (\Exception $e) {
             abort(422, 'Gagal memproses pembayaran: '.$e->getMessage());
         }
 
         $channelDetail = match ($data['payment_type']) {
             'bank_transfer' => $data['bank'],
-            'echannel' => 'mandiri',
             'cstore' => $data['store'],
             default => null,
         };
 
-        [$vaNumber, $qrUrl, $deeplinkUrl, $paymentCode] = $this->extractPaymentFields($data['payment_type'], $response);
+        [$vaNumber, $qrString, $deeplinkUrl, $paymentCode] = $this->extractPaymentFields($data['payment_type'], $response);
 
-        $payment = DB::transaction(function () use ($order, $midtransOrderId, $data, $response, $channelDetail, $vaNumber, $qrUrl, $deeplinkUrl, $paymentCode) {
+        $payment = DB::transaction(function () use ($order, $response, $data, $channelDetail, $vaNumber, $qrString, $deeplinkUrl, $paymentCode) {
             $payment = Payment::create([
                 'order_id' => $order->id,
-                'midtrans_order_id' => $midtransOrderId,
-                'transaction_id' => $response->transaction_id ?? null,
+                'gateway_reference' => $response->getId(),
+                'transaction_id' => $response->getPaymentMethod()?->getId(),
                 'payment_type' => $data['payment_type'],
-                'method' => 'midtrans',
+                'method' => 'xendit',
                 'channel_detail' => $channelDetail,
-                'gross_amount' => (int) ($response->gross_amount ?? $order->total),
-                'transaction_status' => $response->transaction_status ?? 'pending',
-                'fraud_status' => $response->fraud_status ?? null,
+                'gross_amount' => (int) $order->total,
+                'transaction_status' => XenditStatusMapper::toInternal($response->getStatus()),
                 'va_number' => $vaNumber,
-                'qr_url' => $qrUrl,
+                'qr_string' => $qrString,
                 'deeplink_url' => $deeplinkUrl,
                 'payment_code' => $paymentCode,
-                'expiry_time' => $response->expiry_time ?? null,
                 'raw_response' => json_decode(json_encode($response), true),
             ]);
 
@@ -153,18 +176,18 @@ class PaymentController extends Controller
         $order = Order::findAccessibleOrFail($order_no, $request);
         $payment = $order->payments()->latest()->firstOrFail();
 
-        // Status normally lands via the Midtrans webhook, but that can be
+        // Status normally lands via the Xendit webhook, but that can be
         // missed (unreachable notification URL, dev/local backend, etc.) —
-        // so a still-pending payment gets one active poll to Midtrans here,
+        // so a still-pending payment gets one active poll to Xendit here,
         // letting the frontend's status polling self-heal instead of
         // sticking on "awaiting_payment" forever.
-        if (! in_array($payment->transaction_status, PaymentStatusSync::TERMINAL_STATUSES)) {
+        if ($payment->method === 'xendit' && ! in_array($payment->transaction_status, PaymentStatusSync::TERMINAL_STATUSES)) {
             try {
-                $response = Transaction::status($payment->midtrans_order_id);
-                PaymentStatusSync::apply($payment, $response->transaction_status, $response->fraud_status ?? null);
+                $response = (new PaymentRequestApi)->getPaymentRequestByID($payment->gateway_reference);
+                PaymentStatusSync::apply($payment, XenditStatusMapper::toInternal($response->getStatus()), null);
                 $payment = $payment->fresh();
             } catch (\Exception) {
-                // Midtrans unreachable/erroring — leave status as-is, next poll retries.
+                // Xendit unreachable/erroring — leave status as-is, next poll retries.
             }
         }
 
@@ -185,7 +208,7 @@ class PaymentController extends Controller
     }
 
     /**
-     * Customer picked the wrong payment method — cancel the pending Midtrans
+     * Customer picked the wrong payment method — cancel the pending Xendit
      * transaction but, unlike cancel(), send the order back to 'pending'
      * (not 'cancelled') so they can charge again with a different method
      * instead of losing the whole order.
@@ -204,9 +227,10 @@ class PaymentController extends Controller
     }
 
     /**
-     * Syncs the pending payment against Midtrans, cancels it there, and
-     * returns the (unsaved) updated Payment — the caller persists it inside
-     * its own transaction alongside the order status change.
+     * Syncs the pending payment against Xendit, best-effort expires the
+     * underlying payment method there, and returns the (unsaved) updated
+     * Payment — the caller persists it inside its own transaction alongside
+     * the order status change.
      */
     private function cancelPendingPayment(Order $order, string $actionLabel): Payment
     {
@@ -215,103 +239,113 @@ class PaymentController extends Controller
         $payment = $order->payments()->where('transaction_status', 'pending')->latest()->first();
         abort_if(! $payment, 422, 'Tidak ada transaksi pending untuk '.$actionLabel.'.');
 
-        // Manual transfers never touch Midtrans, so there's nothing to sync
-        // or cancel over there — just flip the local status directly.
+        // Manual transfers never touch Xendit, so there's nothing to sync
+        // or expire over there — just flip the local status directly.
         if ($payment->method === 'manual') {
             $payment->transaction_status = 'cancel';
 
             return $payment;
         }
 
-        // Local status can drift from Midtrans's actual status if the webhook
-        // never arrived — e.g. some payment methods (QRIS/GoPay) auto-expire
-        // on Midtrans's side in minutes, long before our own record catches
-        // up. Sync first so we don't call Transaction::cancel() on something
-        // Midtrans already closed (that call 412s with a confusing raw error).
+        // Local status can drift from Xendit's actual status if the webhook
+        // never arrived — e.g. QRIS/e-wallet channels auto-expire on Xendit's
+        // side in minutes, long before our own record catches up. Sync first
+        // so we don't try to expire something Xendit already closed.
         try {
-            $latest = Transaction::status($payment->midtrans_order_id);
-            PaymentStatusSync::apply($payment, $latest->transaction_status, $latest->fraud_status ?? null);
+            $latest = (new PaymentRequestApi)->getPaymentRequestByID($payment->gateway_reference);
+            PaymentStatusSync::apply($payment, XenditStatusMapper::toInternal($latest->getStatus()), null);
             $payment = $payment->fresh();
             $order->refresh();
         } catch (\Exception) {
-            // Midtrans unreachable — fall through, the direct cancel call below still tries.
+            // Xendit unreachable — fall through, the local cancel below still applies.
         }
 
         abort_if($order->status === 'paid', 422, 'Order sudah dibayar, tidak bisa '.$actionLabel.'.');
-        abort_if($payment->transaction_status !== 'pending', 422, 'Transaksi ini sudah tidak berstatus menunggu pembayaran (mis. kedaluwarsa di Midtrans). Silakan muat ulang halaman.');
+        abort_if($payment->transaction_status !== 'pending', 422, 'Transaksi ini sudah tidak berstatus menunggu pembayaran (mis. kedaluwarsa). Silakan muat ulang halaman.');
 
-        try {
-            $response = Transaction::cancel($payment->midtrans_order_id);
-        } catch (\Exception $e) {
-            abort(422, 'Gagal '.$actionLabel.' transaksi: '.$e->getMessage());
+        // Best-effort: the Payment Request API itself has no direct "cancel"
+        // call, only expiring the underlying reusable payment method (stored
+        // in transaction_id). If this fails — channel doesn't support it,
+        // already expired, etc. — the local cancel below still goes through;
+        // worst case the method lingers until Xendit's own default expiry.
+        if ($payment->transaction_id) {
+            try {
+                (new PaymentMethodApi)->expirePaymentMethod($payment->transaction_id);
+            } catch (\Exception) {
+                // Ignored — see comment above.
+            }
         }
 
-        $payment->transaction_status = $response->transaction_status ?? 'cancel';
+        $payment->transaction_status = 'cancel';
 
         return $payment;
     }
 
-    private function chargeParams(Order $order, array $data, string $midtransOrderId): array
+    private function buildPaymentMethod(array $data, string $customerName, Order $order): PaymentMethodParameters
     {
-        $base = [
-            'payment_type' => $data['payment_type'],
-            'transaction_details' => [
-                'order_id' => $midtransOrderId,
-                'gross_amount' => $order->total,
-            ],
-            'item_details' => $order->items->map(fn ($item) => [
-                'id' => $item->service_id,
-                'price' => $item->price_snapshot,
-                'quantity' => $item->qty,
-                'name' => $item->title_snapshot,
-            ])->all(),
-            'customer_details' => [
-                'first_name' => $order->guest_name ?? $order->user?->name,
-                'email' => $order->guest_email ?? $order->user?->email,
-                'phone' => $order->guest_phone ?? $order->user?->phone,
-            ],
-        ];
-
-        $extra = match ($data['payment_type']) {
-            'bank_transfer' => ['bank_transfer' => ['bank' => $data['bank']]],
-            'echannel' => ['echannel' => [
-                'bill_info1' => 'Pembayaran',
-                'bill_info2' => $order->order_no,
-            ]],
-            'gopay' => ['gopay' => []],
-            'shopeepay' => ['shopeepay' => []],
-            'credit_card' => ['credit_card' => ['token_id' => $data['card_token'], 'authentication' => true]],
-            'cstore' => ['cstore' => ['store' => $data['store'], 'message' => "Pembayaran {$order->order_no}"]],
-            default => [],
+        return match ($data['payment_type']) {
+            'bank_transfer' => new PaymentMethodParameters([
+                'type' => 'VIRTUAL_ACCOUNT',
+                'reusability' => 'ONE_TIME_USE',
+                'virtual_account' => new VirtualAccountParameters([
+                    'channel_code' => strtoupper($data['bank']),
+                    'channel_properties' => new VirtualAccountChannelProperties([
+                        'customer_name' => $customerName,
+                    ]),
+                ]),
+            ]),
+            'qris' => new PaymentMethodParameters([
+                'type' => 'QR_CODE',
+                'reusability' => 'ONE_TIME_USE',
+                'qr_code' => new QRCodeParameters([
+                    'channel_code' => 'QRIS',
+                    'channel_properties' => new QRCodeChannelProperties([]),
+                ]),
+            ]),
+            'ovo', 'shopeepay' => new PaymentMethodParameters([
+                'type' => 'EWALLET',
+                'reusability' => 'ONE_TIME_USE',
+                'ewallet' => new EWalletParameters([
+                    'channel_code' => strtoupper($data['payment_type']),
+                    'channel_properties' => new EWalletChannelProperties([
+                        'success_return_url' => $this->paymentReturnUrl($order),
+                        'failure_return_url' => $this->paymentReturnUrl($order),
+                    ]),
+                ]),
+            ]),
+            'cstore' => new PaymentMethodParameters([
+                'type' => 'OVER_THE_COUNTER',
+                'reusability' => 'ONE_TIME_USE',
+                'over_the_counter' => new OverTheCounterParameters([
+                    'channel_code' => strtoupper($data['store']),
+                    'channel_properties' => new OverTheCounterChannelProperties([
+                        'customer_name' => $customerName,
+                    ]),
+                ]),
+            ]),
         };
+    }
 
-        return array_merge($base, $extra);
+    private function paymentReturnUrl(Order $order): string
+    {
+        return rtrim((string) config('services.frontend_url'), '/')."/bayar?order_no={$order->order_no}";
     }
 
     /**
-     * @return array{0: ?string, 1: ?string, 2: ?string, 3: ?string} [va_number, qr_url, deeplink_url, payment_code]
+     * @return array{0: ?string, 1: ?string, 2: ?string, 3: ?string} [va_number, qr_string, deeplink_url, payment_code]
      */
-    private function extractPaymentFields(string $paymentType, object $response): array
+    private function extractPaymentFields(string $paymentType, $response): array
     {
-        return match (true) {
-            $paymentType === 'bank_transfer' && isset($response->va_numbers[0]) => [$response->va_numbers[0]->va_number, null, null, null],
-            $paymentType === 'bank_transfer' && isset($response->permata_va_number) => [$response->permata_va_number, null, null, null],
-            $paymentType === 'echannel' => [$response->bill_key ?? null, null, null, $response->biller_code ?? null],
-            in_array($paymentType, ['gopay', 'shopeepay', 'qris']) => [null, $this->actionUrl($response, 'generate-qr-code'), $this->actionUrl($response, 'deeplink-redirect'), null],
-            $paymentType === 'credit_card' => [null, null, $response->redirect_url ?? null, null],
-            $paymentType === 'cstore' => [null, null, null, $response->payment_code ?? null],
+        $pm = $response->getPaymentMethod();
+        $presentAction = collect($response->getActions() ?? [])
+            ->first(fn ($action) => $action->getAction() === PaymentRequestAction::ACTION_PRESENT_TO_CUSTOMER);
+
+        return match ($paymentType) {
+            'bank_transfer' => [$pm?->getVirtualAccount()?->getChannelProperties()?->getVirtualAccountNumber(), null, null, null],
+            'qris' => [null, $presentAction?->getQrCode(), null, null],
+            'ovo', 'shopeepay' => [null, null, $presentAction?->getUrl(), null],
+            'cstore' => [null, null, null, $pm?->getOverTheCounter()?->getChannelProperties()?->getPaymentCode()],
             default => [null, null, null, null],
         };
-    }
-
-    private function actionUrl(object $response, string $name): ?string
-    {
-        foreach ($response->actions ?? [] as $action) {
-            if (($action->name ?? null) === $name) {
-                return $action->url ?? null;
-            }
-        }
-
-        return null;
     }
 }

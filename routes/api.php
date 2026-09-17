@@ -65,7 +65,7 @@ Route::post('orders/{order_no}/testimonial', [OrderController::class, 'submitTes
 Route::post('orders/{order_no}/accept-quote', [OrderController::class, 'acceptQuote']);
 Route::post('orders/{order_no}/decline', [OrderController::class, 'decline']);
 
-// Payments (Midtrans Core API)
+// Payments (Xendit Payment Request API)
 Route::post('payments', [PaymentController::class, 'store'])->middleware('throttle:10,1');
 Route::get('payments/{order_no}/status', [PaymentController::class, 'status']);
 Route::post('payments/{order_no}/cancel', [PaymentController::class, 'cancel']);

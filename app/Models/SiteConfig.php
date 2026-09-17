@@ -47,9 +47,9 @@ class SiteConfig extends Model
         });
     }
 
-    public function midtransEnabled(): bool
+    public function xenditEnabled(): bool
     {
-        return in_array($this->payment_method_mode, ['midtrans', 'both']);
+        return in_array($this->payment_method_mode, ['xendit', 'both']);
     }
 
     public function manualEnabled(): bool

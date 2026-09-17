@@ -12,7 +12,7 @@ return new class extends Migration
     public function up(): void
     {
         Schema::table('site_configs', function (Blueprint $table) {
-            $table->string('payment_method_mode', 20)->default('midtrans')->after('bank_account_holder');
+            $table->string('payment_method_mode', 20)->default('xendit')->after('bank_account_holder');
         });
     }
 

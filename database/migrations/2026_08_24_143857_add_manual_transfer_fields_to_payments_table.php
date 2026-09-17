@@ -12,7 +12,7 @@ return new class extends Migration
     public function up(): void
     {
         Schema::table('payments', function (Blueprint $table) {
-            $table->string('method', 20)->default('midtrans')->after('payment_type');
+            $table->string('method', 20)->default('xendit')->after('payment_type');
             $table->string('proof_path')->nullable()->after('raw_response');
             $table->string('proof_original_name')->nullable()->after('proof_path');
             $table->foreignId('verified_by')->nullable()->after('proof_original_name')->constrained('users')->nullOnDelete();

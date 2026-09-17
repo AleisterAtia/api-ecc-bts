@@ -6,9 +6,11 @@ use App\Models\Payment;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Applies a Midtrans transaction_status to a Payment (+ its Order) idempotently.
+ * Applies a normalized transaction_status to a Payment (+ its Order) idempotently.
  * Shared by the notification webhook and the polled status endpoint, so a
  * status change lands the same way regardless of which path delivers it.
+ * Gateway-agnostic — callers translate the gateway's own status vocabulary
+ * (see XenditStatusMapper) before calling apply().
  */
 class PaymentStatusSync
 {

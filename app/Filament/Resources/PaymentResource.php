@@ -55,8 +55,8 @@ class PaymentResource extends Resource
                 Forms\Components\TextInput::make('order.order_no')
                     ->label('No. Pesanan')
                     ->disabled(),
-                Forms\Components\TextInput::make('midtrans_order_id')
-                    ->label('Midtrans Order ID')
+                Forms\Components\TextInput::make('gateway_reference')
+                    ->label('Gateway Reference')
                     ->disabled(),
                 Forms\Components\TextInput::make('transaction_id')
                     ->label('Transaction ID')
@@ -98,7 +98,7 @@ class PaymentResource extends Resource
         return $table
             ->striped()
             ->defaultSort('created_at', 'desc')
-            // Status Midtrans berubah lewat webhook, bukan lewat aksi admin — polling
+            // Status Xendit berubah lewat webhook, bukan lewat aksi admin — polling
             // supaya perubahannya muncul sendiri. Berhenti selama modal
             // terbuka — lihat TablePolling.
             ->poll(TablePolling::whileIdle())
@@ -111,7 +111,7 @@ class PaymentResource extends Resource
                 Tables\Columns\TextColumn::make('method')
                     ->label('Metode')
                     ->badge()
-                    ->formatStateUsing(fn (string $state): string => $state === 'manual' ? 'Transfer Manual' : 'Midtrans')
+                    ->formatStateUsing(fn (string $state): string => $state === 'manual' ? 'Transfer Manual' : 'Xendit')
                     ->color(fn (string $state): string => $state === 'manual' ? 'info' : 'gray'),
                 Tables\Columns\IconColumn::make('proof_path')
                     ->label('Bukti')
@@ -207,7 +207,7 @@ class PaymentResource extends Resource
             ])
             ->bulkActions([])
             ->emptyStateHeading('Belum ada pembayaran')
-            ->emptyStateDescription('Transaksi pembayaran dari Midtrans akan muncul di sini.')
+            ->emptyStateDescription('Transaksi pembayaran dari Xendit akan muncul di sini.')
             ->emptyStateIcon('heroicon-o-credit-card');
     }
 
