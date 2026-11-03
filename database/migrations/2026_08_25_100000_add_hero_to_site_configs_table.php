@@ -31,7 +31,7 @@ return new class extends Migration
         // admin langsung terisi apa adanya — bukan kosong yang bikin bingung.
         DB::table('site_configs')->whereNull('hero')->update([
             'hero' => json_encode([
-                'eyebrow' => 'ECC • Best To Solution',
+                'eyebrow' => 'ECC • Best Solution',
                 'title' => 'Temukan Layanan untuk',
                 'title_highlight' => 'Karya Ilmiah Anda',
                 'subtitle' => 'Dari cek similarity, olah data, hingga publikasi dan penerbitan buku — semua layanan dalam satu tempat, dikerjakan tim ahli yang profesional dan terpercaya.',

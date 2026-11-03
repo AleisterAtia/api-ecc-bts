@@ -135,7 +135,7 @@ class DatabaseSeeder extends Seeder
             'address' => 'Indonesia',
             'social_links' => ['instagram' => 'https://instagram.com/eccbts', 'whatsapp' => 'https://wa.me/6281200000000'],
             'hero' => [
-                'eyebrow' => 'ECC • Best To Solution',
+                'eyebrow' => 'ECC • Best Solution',
                 'title' => 'Temukan Layanan untuk',
                 'title_highlight' => 'Karya Ilmiah Anda',
                 'subtitle' => 'Dari cek similarity, olah data, hingga publikasi dan penerbitan buku — semua layanan dalam satu tempat, dikerjakan tim ahli yang profesional dan terpercaya.',
