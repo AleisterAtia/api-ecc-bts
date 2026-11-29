@@ -148,6 +148,9 @@ class OrderResource extends Resource
                     ->numeric()
                     ->minValue(0)
                     ->default($item->price_snapshot)
+                    ->disabled($item->isEvent())
+                    ->dehydrated()
+                    ->helperText($item->isEvent() ? 'Harga tetap kegiatan (otomatis)' : null)
                     ->required()
                     ->prefix('Rp'),
             )->all())
@@ -157,7 +160,9 @@ class OrderResource extends Resource
                 DB::transaction(function () use ($record, $prices) {
                     $subtotal = 0;
                     foreach ($record->items as $item) {
-                        $price = (int) ($prices[$item->id] ?? 0);
+                        $price = $item->isEvent()
+                            ? (int) $item->price_snapshot
+                            : (int) ($prices[$item->id] ?? 0);
                         $lineTotal = $price * $item->qty;
                         $subtotal += $lineTotal;
                         $item->update(['price_snapshot' => $price, 'line_total' => $lineTotal]);

@@ -61,6 +61,26 @@ class EventResource extends Resource
                 Forms\Components\Toggle::make('is_active')
                     ->label('Aktif')
                     ->default(true),
+                Forms\Components\TextInput::make('price')
+                    ->label('Harga (Rp)')
+                    ->required()
+                    ->numeric()
+                    ->minValue(0)
+                    ->default(0)
+                    ->prefix('Rp')
+                    ->helperText('Isi 0 untuk kegiatan gratis'),
+                Forms\Components\TextInput::make('quota')
+                    ->label('Kuota Peserta')
+                    ->numeric()
+                    ->minValue(1)
+                    ->nullable()
+                    ->helperText('Kosongkan jika tidak ada batas kuota'),
+                Forms\Components\Toggle::make('registration_open')
+                    ->label('Pendaftaran Dibuka')
+                    ->default(true),
+                Forms\Components\DateTimePicker::make('registration_deadline')
+                    ->label('Batas Pendaftaran')
+                    ->nullable(),
             ]);
     }
 
@@ -92,6 +112,23 @@ class EventResource extends Resource
                     ->sortable(),
                 Tables\Columns\IconColumn::make('is_active')
                     ->label('Aktif')
+                    ->boolean(),
+                Tables\Columns\TextColumn::make('price')
+                    ->label('Harga')
+                    ->money('IDR')
+                    ->sortable(),
+                Tables\Columns\TextColumn::make('quota')
+                    ->label('Terdaftar / Kuota')
+                    ->getStateUsing(function (Event $record): string {
+                        $registered = $record->registeredCount();
+                        $quota = $record->quota !== null ? (string) $record->quota : '∞';
+
+                        return "{$registered} / {$quota}";
+                    })
+                    ->badge()
+                    ->color(fn (Event $record): string => $record->isFull() ? 'danger' : 'success'),
+                Tables\Columns\IconColumn::make('registration_open')
+                    ->label('Daftar')
                     ->boolean(),
             ])
             ->filters([

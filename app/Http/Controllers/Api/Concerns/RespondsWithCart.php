@@ -18,7 +18,7 @@ trait RespondsWithCart
             return response()->json(['session_id' => null, 'items' => [], 'subtotal' => 0, 'total' => 0]);
         }
 
-        $cart->load('items.service');
+        $cart->load(['items.service', 'items.event']);
 
         $response = (new CartResource($cart))->response();
 

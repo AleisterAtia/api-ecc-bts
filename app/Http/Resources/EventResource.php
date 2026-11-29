@@ -13,6 +13,9 @@ class EventResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
+        $registeredCount = $this->registeredCount();
+        $spotsLeft = $this->spotsLeft($registeredCount);
+
         return [
             'id' => $this->id,
             'category' => new CategoryResource($this->whenLoaded('category')),
@@ -24,6 +27,15 @@ class EventResource extends JsonResource
             'ends_at' => $this->ends_at?->toIso8601String(),
             'is_active' => $this->is_active,
             'created_at' => $this->created_at?->toIso8601String(),
+            // Checkout fields
+            'price' => $this->price,
+            'quota' => $this->quota,
+            'registered_count' => $registeredCount,
+            'spots_left' => $spotsLeft,
+            'is_full' => $this->isFull($registeredCount),
+            'can_register' => $this->canRegister($registeredCount),
+            'registration_open' => $this->registration_open,
+            'registration_deadline' => $this->registration_deadline?->toIso8601String(),
         ];
     }
 }

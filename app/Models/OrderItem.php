@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 #[Fillable([
-    'order_id', 'service_id', 'title_snapshot', 'price_snapshot', 'qty', 'line_total',
+    'order_id', 'service_id', 'event_id', 'title_snapshot', 'price_snapshot', 'qty', 'line_total',
     'attachment_path', 'attachment_original_name',
     'result_path', 'result_original_name', 'result_delivered_at',
 ])]
@@ -29,6 +29,19 @@ class OrderItem extends Model
     public function service(): BelongsTo
     {
         return $this->belongsTo(Service::class);
+    }
+
+    public function event(): BelongsTo
+    {
+        return $this->belongsTo(Event::class);
+    }
+
+    /**
+     * Whether this order item is for an event (not a service).
+     */
+    public function isEvent(): bool
+    {
+        return $this->event_id !== null;
     }
 
     public function attachments(): HasMany

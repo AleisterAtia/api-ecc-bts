@@ -60,6 +60,7 @@ class OrderItemsRelationManager extends RelationManager
                     ->label(fn ($record) => $record->results()->exists() ? 'Perbarui Hasil' : 'Unggah Hasil')
                     ->icon('heroicon-o-arrow-up-tray')
                     ->color('primary')
+                    ->visible(fn ($record): bool => ! $record->isEvent())
                     ->form([
                         Forms\Components\FileUpload::make('result')
                             ->label('Berkas Hasil')

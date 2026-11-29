@@ -15,11 +15,14 @@ class OrderItemResource extends JsonResource
         return [
             'id' => $this->id,
             'service_id' => $this->service_id,
+            'event_id' => $this->event_id,
+            'item_type' => $this->isEvent() ? 'event' : 'service',
             'title_snapshot' => $this->title_snapshot,
             'price_snapshot' => $this->price_snapshot,
             'qty' => $this->qty,
             'line_total' => $this->line_total,
-            'requires_attachment' => (bool) ($this->service?->requires_attachment ?? false),
+            // Events never require attachment
+            'requires_attachment' => $this->isEvent() ? false : (bool) ($this->service?->requires_attachment ?? false),
             'has_attachment' => $this->attachment_path !== null,
             'attachment_original_name' => $this->attachment_original_name,
             'attachments' => $this->whenLoaded(
