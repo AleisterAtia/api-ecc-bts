@@ -15,7 +15,7 @@ class CartResource extends JsonResource
     {
         $items = $this->whenLoaded('items');
         $total = $items instanceof Collection
-            ? $items->sum(fn ($item) => $item->service->price * $item->qty)
+            ? $items->sum(fn ($item) => $item->getPrice() * $item->qty)
             : 0;
 
         return [

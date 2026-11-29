@@ -12,13 +12,18 @@ class CartItemResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
+        $price = $this->getPrice();
+
         return [
             'id' => $this->id,
             'service_id' => $this->service_id,
+            'event_id' => $this->event_id,
+            'item_type' => $this->isEvent() ? 'event' : 'service',
             'service' => new ServiceResource($this->whenLoaded('service')),
+            'event' => new EventResource($this->whenLoaded('event')),
             'qty' => $this->qty,
-            'price' => $this->service->price,
-            'line_total' => $this->service->price * $this->qty,
+            'price' => $price,
+            'line_total' => $price * $this->qty,
         ];
     }
 }

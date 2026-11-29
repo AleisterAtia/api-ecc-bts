@@ -7,6 +7,7 @@ use App\Http\Resources\OrderItemResource;
 use App\Http\Resources\OrderResource;
 use App\Http\Resources\TestimonialResource;
 use App\Models\Cart;
+use App\Models\Event;
 use App\Models\Order;
 use App\Models\Testimonial;
 use App\Models\User;
@@ -39,38 +40,99 @@ class OrderController extends Controller
             'cart_item_ids.*' => 'integer',
         ]);
 
-        // Checking out only some cart items is optional — omit cart_item_ids
-        // entirely to keep the old "checkout everything" behavior. Scoped to
-        // $cart->items() so an id from someone else's cart just matches
-        // nothing, same isolation CartItemController already relies on.
         $items = $cart->items()
             ->when(
                 filled($data['cart_item_ids'] ?? null),
                 fn ($query) => $query->whereIn('id', $data['cart_item_ids']),
             )
-            ->with('service')
+            ->with(['service', 'event'])
             ->get();
         abort_if($items->isEmpty(), 422, 'Tidak ada layanan yang dipilih untuk di-checkout.');
 
         $order = DB::transaction(function () use ($cart, $items, $user, $data) {
+            $allEvents = $items->every(fn ($ci) => $ci->isEvent());
+
+            // Lock event rows in deterministic id order to prevent overselling quota concurrently.
+            $lockedEvents = collect();
+            $eventIds = $items->filter(fn ($ci) => $ci->isEvent())->pluck('event_id')->unique()->sort()->values();
+            foreach ($eventIds as $eventId) {
+                $lockedEvents[$eventId] = Event::lockForUpdate()->find($eventId);
+            }
+
+            foreach ($items as $cartItem) {
+                if (! $cartItem->isEvent()) {
+                    continue;
+                }
+
+                $event = $lockedEvents[$cartItem->event_id] ?? null;
+                abort_unless(
+                    $event && $event->is_active,
+                    422,
+                    'Kegiatan yang dipilih sudah tidak tersedia.',
+                );
+
+                $registeredCount = $event->registeredCount();
+                abort_unless(
+                    $event->canRegister($registeredCount),
+                    422,
+                    "Kegiatan \"{$event->title}\" tidak dapat didaftarkan saat ini (kuota penuh atau pendaftaran ditutup).",
+                );
+
+                $spotsLeft = $event->spotsLeft($registeredCount);
+                abort_if(
+                    $spotsLeft !== null && $cartItem->qty > $spotsLeft,
+                    422,
+                    "Kuota kegiatan \"{$event->title}\" hanya tersisa {$spotsLeft} kursi.",
+                );
+            }
+
             $order = Order::create([
                 'order_no' => $this->generateOrderNo(),
                 'user_id' => $user->id,
-                'guest_name' => $data['guest_name'],
+                'guest_name' => $data['guest_name'] ?? $user->name,
                 'guest_email' => $user->email,
                 'guest_phone' => $data['guest_phone'] ?? null,
-                'status' => 'awaiting_quote',
+                'status' => $allEvents ? 'pending' : 'awaiting_quote',
                 'subtotal' => null,
                 'total' => null,
             ]);
 
+            $subtotal = 0;
+
             foreach ($items as $item) {
-                $order->items()->create([
-                    'service_id' => $item->service_id,
-                    'title_snapshot' => $item->service->title,
-                    'price_snapshot' => null,
-                    'qty' => $item->qty,
-                    'line_total' => null,
+                if ($item->isEvent()) {
+                    $event = $lockedEvents[$item->event_id];
+                    $price = $event->price;
+                    $lineTotal = $price * $item->qty;
+                    $subtotal += $lineTotal;
+
+                    $order->items()->create([
+                        'event_id' => $item->event_id,
+                        'service_id' => null,
+                        'title_snapshot' => $event->title,
+                        'price_snapshot' => $price,
+                        'qty' => $item->qty,
+                        'line_total' => $lineTotal,
+                    ]);
+                } else {
+                    $order->items()->create([
+                        'service_id' => $item->service_id,
+                        'event_id' => null,
+                        'title_snapshot' => $item->service->title,
+                        'price_snapshot' => null,
+                        'qty' => $item->qty,
+                        'line_total' => null,
+                    ]);
+                }
+            }
+
+            // For event-only orders, set the totals immediately
+            if ($allEvents) {
+                $status = $subtotal > 0 ? 'pending' : 'paid';
+                $order->update([
+                    'subtotal' => $subtotal,
+                    'total' => $subtotal,
+                    'status' => $status,
                 ]);
             }
 
@@ -79,8 +141,12 @@ class OrderController extends Controller
             return $order;
         });
 
-        $order->load('items.attachments');
-        Notification::send(User::where('role', 'admin')->get(), new NewQuoteRequest($order));
+        $order->load('items.attachments', 'items.event');
+
+        // Only send quote request notification for orders that need admin pricing
+        if ($order->status === 'awaiting_quote') {
+            Notification::send(User::where('role', 'admin')->get(), new NewQuoteRequest($order));
+        }
 
         return new OrderResource($order);
     }
@@ -106,6 +172,7 @@ class OrderController extends Controller
 
         $orderItem = $order->items->firstWhere('id', $item);
         abort_if(! $orderItem, 404);
+        abort_if($orderItem->isEvent(), 422, 'Kegiatan tidak memerlukan unggah lampiran.');
 
         $data = $request->validate(['attachment' => self::ATTACHMENT_RULES]);
 
@@ -238,9 +305,11 @@ class OrderController extends Controller
     {
         $order = Order::findAccessibleOrFail($order_no, $request);
 
+        // Event-only orders don't require result delivery for testimonials
+        $isEventOnly = $order->isEventOnly();
         $fullyDelivered = $order->status === 'paid'
             && $order->items->isNotEmpty()
-            && $order->items->every(fn ($item) => $item->result_delivered_at !== null);
+            && ($isEventOnly || $order->items->every(fn ($item) => $item->result_delivered_at !== null));
         abort_unless($fullyDelivered, 422, 'Testimoni hanya bisa diberikan setelah pesanan berhasil dibayar dan seluruh hasilnya sudah dikirim.');
 
         abort_if(Testimonial::where('order_id', $order->id)->exists(), 422, 'Anda sudah memberikan testimoni untuk pesanan ini.');
@@ -274,15 +343,17 @@ class OrderController extends Controller
     public function decline(Request $request, string $order_no)
     {
         $order = Order::findAccessibleOrFail($order_no, $request);
+        $canDecline = in_array($order->status, ['awaiting_quote', 'quoted'])
+            || ($order->status === 'pending' && $order->isEventOnly());
         abort_unless(
-            in_array($order->status, ['awaiting_quote', 'quoted']),
+            $canDecline,
             422,
             'Pesanan ini tidak bisa dibatalkan pada status saat ini.',
         );
 
         $order->update(['status' => 'cancelled']);
 
-        return new OrderResource($order->load('items'));
+        return new OrderResource($order->load(['items.service', 'items.event', 'items.attachments']));
     }
 
     public function downloadAttachment(Request $request, string $order_no, int $item_id): StreamedResponse
@@ -301,7 +372,7 @@ class OrderController extends Controller
 
         $orders = Order::where('user_id', $request->user()->id)
             ->withExists('testimonial')
-            ->with('items.service', 'items.attachments', 'items.results')
+            ->with('items.service', 'items.event', 'items.attachments', 'items.results')
             ->latest()->paginate($limit, ['*'], 'page', $page);
 
         return [

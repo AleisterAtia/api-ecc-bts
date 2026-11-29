@@ -37,14 +37,29 @@ class Order extends Model
     }
 
     /**
-     * Find an order by order_no and enforce ownership: only the logged-in
-     * user who placed it may access it (order routes require auth:sanctum —
-     * every order now has a user_id, guest checkout no longer exists).
-     * Mismatch -> 404, not 403, so existence isn't leaked.
+     * Check if ALL items in this order are events (no services).
      */
+    public function isEventOnly(): bool
+    {
+        return $this->relationLoaded('items')
+            && $this->items->isNotEmpty()
+            && $this->items->every(fn ($item) => $item->event_id !== null);
+    }
+
+    /**
+     * Check if this order has any event items.
+     */
+    public function hasEventItems(): bool
+    {
+        return $this->relationLoaded('items')
+            && $this->items->contains(fn ($item) => $item->event_id !== null);
+    }
+
     public static function findAccessibleOrFail(string $orderNo, Request $request): self
     {
-        $order = static::where('order_no', $orderNo)->with(['items.service', 'items.attachments', 'payments'])->firstOrFail();
+        $order = static::where('order_no', $orderNo)
+            ->with(['items.service', 'items.event', 'items.attachments', 'payments'])
+            ->firstOrFail();
 
         if ($request->user()?->id !== $order->user_id) {
             throw (new ModelNotFoundException)->setModel(self::class);
