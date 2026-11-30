@@ -12,10 +12,12 @@ use App\Models\Order;
 use App\Models\Testimonial;
 use App\Models\User;
 use App\Notifications\NewQuoteRequest;
+use App\Support\EventRegistrationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class OrderController extends Controller
@@ -49,7 +51,18 @@ class OrderController extends Controller
             ->get();
         abort_if($items->isEmpty(), 422, 'Tidak ada layanan yang dipilih untuk di-checkout.');
 
-        $order = DB::transaction(function () use ($cart, $items, $user, $data) {
+        $hasEvents = $items->contains(fn ($ci) => $ci->isEvent());
+        $guestPhone = $request->exists('guest_phone')
+            ? trim((string) ($data['guest_phone'] ?? ''))
+            : ($user?->phone ? trim((string) $user->phone) : '');
+
+        if ($hasEvents && $guestPhone === '') {
+            throw ValidationException::withMessages([
+                'guest_phone' => ['Nomor WhatsApp wajib diisi untuk pendaftaran kegiatan.'],
+            ]);
+        }
+
+        $order = DB::transaction(function () use ($cart, $items, $user, $data, $guestPhone) {
             $allEvents = $items->every(fn ($ci) => $ci->isEvent());
 
             // Lock event rows in deterministic id order to prevent overselling quota concurrently.
@@ -91,7 +104,7 @@ class OrderController extends Controller
                 'user_id' => $user->id,
                 'guest_name' => $data['guest_name'] ?? $user->name,
                 'guest_email' => $user->email,
-                'guest_phone' => $data['guest_phone'] ?? null,
+                'guest_phone' => $guestPhone !== '' ? $guestPhone : null,
                 'status' => $allEvents ? 'pending' : 'awaiting_quote',
                 'subtotal' => null,
                 'total' => null,
@@ -134,6 +147,10 @@ class OrderController extends Controller
                     'total' => $subtotal,
                     'status' => $status,
                 ]);
+
+                if ($status === 'paid') {
+                    EventRegistrationService::issueForOrder($order);
+                }
             }
 
             $cart->items()->whereIn('id', $items->pluck('id'))->delete();
@@ -141,7 +158,7 @@ class OrderController extends Controller
             return $order;
         });
 
-        $order->load('items.attachments', 'items.event');
+        $order->load('items.attachments', 'items.event', 'items.registration');
 
         // Only send quote request notification for orders that need admin pricing
         if ($order->status === 'awaiting_quote') {
@@ -294,23 +311,25 @@ class OrderController extends Controller
 
         $data = $request->validate([
             'guest_name' => 'required|string|max:255',
+            'guest_phone' => ($order->hasEventItems() ? 'required' : 'nullable').'|string|max:30',
         ]);
 
         $order->update($data);
 
-        return new OrderResource($order->load('items'));
+        return new OrderResource($order->load(['items.service', 'items.event', 'items.attachments', 'items.registration']));
     }
 
     public function submitTestimonial(Request $request, string $order_no)
     {
         $order = Order::findAccessibleOrFail($order_no, $request);
 
-        // Event-only orders don't require result delivery for testimonials
-        $isEventOnly = $order->isEventOnly();
-        $fullyDelivered = $order->status === 'paid'
-            && $order->items->isNotEmpty()
-            && ($isEventOnly || $order->items->every(fn ($item) => $item->result_delivered_at !== null));
-        abort_unless($fullyDelivered, 422, 'Testimoni hanya bisa diberikan setelah pesanan berhasil dibayar dan seluruh hasilnya sudah dikirim.');
+        abort_unless(
+            $order->canReview(),
+            422,
+            $order->hasEventItems()
+                ? 'Testimoni kegiatan hanya bisa diberikan setelah Anda check-in atau setelah kegiatan selesai.'
+                : 'Testimoni hanya bisa diberikan setelah pesanan berhasil dibayar dan seluruh hasilnya sudah dikirim.',
+        );
 
         abort_if(Testimonial::where('order_id', $order->id)->exists(), 422, 'Anda sudah memberikan testimoni untuk pesanan ini.');
 
@@ -337,7 +356,7 @@ class OrderController extends Controller
 
         $order->update(['status' => 'pending']);
 
-        return new OrderResource($order->load('items'));
+        return new OrderResource($order->load(['items.service', 'items.event', 'items.attachments', 'items.registration']));
     }
 
     public function decline(Request $request, string $order_no)
@@ -352,8 +371,9 @@ class OrderController extends Controller
         );
 
         $order->update(['status' => 'cancelled']);
+        EventRegistrationService::cancelForOrder($order);
 
-        return new OrderResource($order->load(['items.service', 'items.event', 'items.attachments']));
+        return new OrderResource($order->load(['items.service', 'items.event', 'items.attachments', 'items.registration']));
     }
 
     public function downloadAttachment(Request $request, string $order_no, int $item_id): StreamedResponse
@@ -372,7 +392,7 @@ class OrderController extends Controller
 
         $orders = Order::where('user_id', $request->user()->id)
             ->withExists('testimonial')
-            ->with('items.service', 'items.event', 'items.attachments', 'items.results')
+            ->with('items.service', 'items.event', 'items.attachments', 'items.results', 'items.registration')
             ->latest()->paginate($limit, ['*'], 'page', $page);
 
         return [

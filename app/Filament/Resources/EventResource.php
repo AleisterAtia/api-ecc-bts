@@ -3,7 +3,9 @@
 namespace App\Filament\Resources;
 
 use App\Filament\Resources\EventResource\Pages;
+use App\Filament\Resources\EventResource\RelationManagers\RegistrationsRelationManager;
 use App\Models\Event;
+use App\Models\EventRegistration;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Resources\Resource;
@@ -127,6 +129,13 @@ class EventResource extends Resource
                     })
                     ->badge()
                     ->color(fn (Event $record): string => $record->isFull() ? 'danger' : 'success'),
+                Tables\Columns\TextColumn::make('checked_in_count')
+                    ->label('Hadir')
+                    ->getStateUsing(fn (Event $record): int => (int) $record->registrations()
+                        ->where('status', EventRegistration::STATUS_CHECKED_IN)
+                        ->sum('qty'))
+                    ->badge()
+                    ->color('info'),
                 Tables\Columns\IconColumn::make('registration_open')
                     ->label('Daftar')
                     ->boolean(),
@@ -149,7 +158,7 @@ class EventResource extends Resource
     public static function getRelations(): array
     {
         return [
-            //
+            RegistrationsRelationManager::class,
         ];
     }
 

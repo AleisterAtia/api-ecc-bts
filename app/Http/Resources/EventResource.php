@@ -36,6 +36,19 @@ class EventResource extends JsonResource
             'can_register' => $this->canRegister($registeredCount),
             'registration_open' => $this->registration_open,
             'registration_deadline' => $this->registration_deadline?->toIso8601String(),
+            'my_ticket' => $this->whenLoaded('myRegistration', function () {
+                $reg = $this->myRegistration;
+                if (! $reg) {
+                    return null;
+                }
+
+                return [
+                    'ticket_code' => $reg->ticket_code,
+                    'status' => $reg->status,
+                    'qty' => $reg->qty,
+                    'checked_in_at' => $reg->checked_in_at?->toIso8601String(),
+                ];
+            }, null),
         ];
     }
 }

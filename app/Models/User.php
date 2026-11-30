@@ -44,6 +44,11 @@ class User extends Authenticatable implements FilamentUser, MustVerifyEmail
         return $this->hasMany(Cart::class);
     }
 
+    public function eventRegistrations(): HasMany
+    {
+        return $this->hasMany(EventRegistration::class);
+    }
+
     public function canAccessPanel(Panel $panel): bool
     {
         return $this->role === 'admin';
