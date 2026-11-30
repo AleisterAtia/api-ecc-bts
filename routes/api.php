@@ -40,7 +40,7 @@ Route::get('site-config', [SiteConfigController::class, 'show']);
 Route::get('events', [EventController::class, 'index']);
 Route::get('events/{id}', [EventController::class, 'show'])->whereNumber('id');
 
-Route::post('contact', [ContactController::class, 'store'])->middleware('throttle:10,1');
+Route::post('contact', [ContactController::class, 'store'])->middleware('throttle:contact');
 
 // Cart (guest via X-Session-Id header, atau user login lewat Sanctum session)
 Route::get('cart', [CartController::class, 'show']);
@@ -53,7 +53,7 @@ Route::delete('cart/items/{id}', [CartItemController::class, 'destroy']);
 Route::post('orders', [OrderController::class, 'store']);
 Route::get('orders/{order_no}', [OrderController::class, 'show']);
 Route::patch('orders/{order_no}', [OrderController::class, 'update']);
-Route::get('orders', [OrderController::class, 'index'])->middleware('throttle:20,1');
+Route::get('orders', [OrderController::class, 'index'])->middleware('throttle:orders-poll');
 Route::get('orders/{order_no}/items/{item}/attachment', [OrderController::class, 'downloadAttachment']);
 Route::post('orders/{order_no}/items/{item}/attachment', [OrderController::class, 'uploadAttachment']);
 Route::delete('orders/{order_no}/items/{item}/attachment/{attachment}', [OrderController::class, 'deleteAttachment']);
@@ -67,7 +67,7 @@ Route::post('orders/{order_no}/accept-quote', [OrderController::class, 'acceptQu
 Route::post('orders/{order_no}/decline', [OrderController::class, 'decline']);
 
 // Payments (Midtrans Core API)
-Route::post('payments', [PaymentController::class, 'store'])->middleware('throttle:10,1');
+Route::post('payments', [PaymentController::class, 'store'])->middleware('throttle:payments');
 Route::get('payments/{order_no}/status', [PaymentController::class, 'status']);
 Route::post('payments/{order_no}/cancel', [PaymentController::class, 'cancel']);
 Route::post('payments/{order_no}/change-method', [PaymentController::class, 'changeMethod']);
@@ -75,16 +75,16 @@ Route::post('payments/{order_no}/proof', [PaymentController::class, 'uploadProof
 Route::post('payments/notification', [PaymentNotificationController::class, 'handle']);
 
 // Auth (shared antara customer & admin — dibedakan lewat users.role)
-Route::post('auth/register', [AuthController::class, 'register'])->middleware('throttle:5,1');
-Route::post('auth/login', [AuthController::class, 'login'])->middleware('throttle:5,1');
-Route::post('auth/google', [AuthController::class, 'loginWithGoogle'])->middleware('throttle:5,1');
+Route::post('auth/register', [AuthController::class, 'register'])->middleware('throttle:auth');
+Route::post('auth/login', [AuthController::class, 'login'])->middleware('throttle:auth');
+Route::post('auth/google', [AuthController::class, 'loginWithGoogle'])->middleware('throttle:auth');
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('auth/logout', [AuthController::class, 'logout']);
     Route::get('auth/me', [AuthController::class, 'me']);
     Route::patch('auth/me', [AuthController::class, 'updateProfile']);
-    Route::post('auth/email/verification-notification', [AuthController::class, 'resendVerification'])->middleware('throttle:6,1');
+    Route::post('auth/email/verification-notification', [AuthController::class, 'resendVerification'])->middleware('throttle:verification');
     Route::get('auth/email/verify/{id}/{hash}', [AuthController::class, 'verifyEmail'])
-        ->middleware(['signed', 'throttle:6,1'])
+        ->middleware(['signed', 'throttle:verification'])
         ->name('verification.verify');
 
     // Cart, checkout & pembayaran kini wajib login — tidak ada lagi keranjang
@@ -102,7 +102,7 @@ Route::middleware('auth:sanctum')->group(function () {
     // throttle:40 — frontend mem-polling daftar ini tiap 2 detik di halaman
     // riwayat pembayaran (30 request/menit), jadi batas 20 yang lama membuat
     // sepertiga polling kena 429.
-    Route::get('orders', [OrderController::class, 'index'])->middleware('throttle:40,1');
+    Route::get('orders', [OrderController::class, 'index'])->middleware('throttle:orders-poll');
     Route::get('orders/{order_no}/items/{item_id}/attachment', [OrderController::class, 'downloadAttachment']);
 
     Route::get('tickets', [TicketController::class, 'index']);
@@ -110,13 +110,13 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Lonceng notifikasi — di-polling tiap 2 detik sebagai cadangan untuk
     // pelanggan yang menolak izin notifikasi browser.
-    Route::get('notifications', [NotificationController::class, 'index'])->middleware('throttle:40,1');
+    Route::get('notifications', [NotificationController::class, 'index'])->middleware('throttle:notifications-poll');
     Route::post('notifications/read', [NotificationController::class, 'markAllRead']);
 
     Route::post('push-subscriptions', [PushSubscriptionController::class, 'store']);
     Route::delete('push-subscriptions', [PushSubscriptionController::class, 'destroy']);
 
-    Route::post('payments', [PaymentController::class, 'store'])->middleware('throttle:10,1');
+    Route::post('payments', [PaymentController::class, 'store'])->middleware('throttle:payments');
     Route::get('payments/{order_no}/status', [PaymentController::class, 'status']);
     Route::post('payments/{order_no}/cancel', [PaymentController::class, 'cancel']);
     Route::post('payments/{order_no}/proof', [PaymentController::class, 'uploadProof']);
