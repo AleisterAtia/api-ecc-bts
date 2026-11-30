@@ -121,6 +121,7 @@ class EventCheckoutTest extends TestCase
 
         $orderRes = $this->actingAs($user)->postJson('/api/orders', [
             'guest_name' => 'Budi',
+            'guest_phone' => '081234567890',
         ]);
 
         $orderRes->assertCreated();
@@ -154,14 +155,33 @@ class EventCheckoutTest extends TestCase
 
         $orderRes = $this->actingAs($user)->postJson('/api/orders', [
             'guest_name' => 'Siti',
+            'guest_phone' => '081234567891',
         ]);
 
         $orderRes->assertCreated();
         $orderRes->assertJsonPath('status', 'paid');
         $orderRes->assertJsonPath('total', 0);
-        $orderRes->assertJsonPath('can_review', true);
+        // Before check-in or event end, testimonial must still be locked
+        $orderRes->assertJsonPath('can_review', false);
+
+        $ticketCode = $orderRes->json('items.0.ticket.ticket_code');
+        $this->assertNotEmpty($ticketCode);
 
         $orderNo = $orderRes->json('order_no');
+
+        $this->actingAs($user)->postJson("/api/orders/{$orderNo}/testimonial", [
+            'role' => 'Mahasiswa',
+            'text' => 'Belum check-in!',
+            'rating' => 5,
+        ])->assertStatus(422);
+
+        // Once attendee checks in, testimonial unlocks immediately
+        $registration = \App\Models\EventRegistration::where('ticket_code', $ticketCode)->firstOrFail();
+        $registration->markCheckedIn();
+
+        $this->actingAs($user)->getJson("/api/orders/{$orderNo}")
+            ->assertOk()
+            ->assertJsonPath('can_review', true);
 
         $this->actingAs($user)->postJson("/api/orders/{$orderNo}/testimonial", [
             'role' => 'Mahasiswa',
@@ -183,7 +203,10 @@ class EventCheckoutTest extends TestCase
         $this->actingAs($user)->postJson('/api/cart/items', ['event_id' => $event->id, 'qty' => 1])->assertCreated();
         $this->actingAs($user)->postJson('/api/cart/items', ['service_id' => $service->id, 'qty' => 1])->assertOk();
 
-        $orderRes = $this->actingAs($user)->postJson('/api/orders', ['guest_name' => 'Ani']);
+        $orderRes = $this->actingAs($user)->postJson('/api/orders', [
+            'guest_name' => 'Ani',
+            'guest_phone' => '081234567892',
+        ]);
         $orderRes->assertCreated();
         $orderRes->assertJsonPath('status', 'awaiting_quote');
         $orderRes->assertJsonPath('is_event_only', false);
@@ -219,7 +242,7 @@ class EventCheckoutTest extends TestCase
             ->postJson('/api/cart/items', ['event_id' => $event->id, 'qty' => 2])
             ->assertCreated();
         $orderA = $this->actingAs($userA)
-            ->postJson('/api/orders', ['guest_name' => 'User A'])
+            ->postJson('/api/orders', ['guest_name' => 'User A', 'guest_phone' => '081234567893'])
             ->assertCreated()
             ->json();
 
@@ -251,7 +274,7 @@ class EventCheckoutTest extends TestCase
             ->postJson('/api/cart/items', ['event_id' => $event->id, 'qty' => 1])
             ->assertCreated();
         $this->actingAs($userB)
-            ->postJson('/api/orders', ['guest_name' => 'User B'])
+            ->postJson('/api/orders', ['guest_name' => 'User B', 'guest_phone' => '081234567894'])
             ->assertCreated()
             ->assertJsonPath('status', 'pending');
     }

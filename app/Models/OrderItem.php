@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 #[Fillable([
     'order_id', 'service_id', 'event_id', 'title_snapshot', 'price_snapshot', 'qty', 'line_total',
@@ -52,5 +53,10 @@ class OrderItem extends Model
     public function results(): HasMany
     {
         return $this->hasMany(OrderItemResult::class);
+    }
+
+    public function registration(): HasOne
+    {
+        return $this->hasOne(EventRegistration::class);
     }
 }

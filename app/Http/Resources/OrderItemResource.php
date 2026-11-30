@@ -4,6 +4,7 @@ namespace App\Http\Resources;
 
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Support\Facades\Storage;
 
 class OrderItemResource extends JsonResource
 {
@@ -46,6 +47,22 @@ class OrderItemResource extends JsonResource
                 [],
             ),
             'results_count' => $this->whenLoaded('results', fn () => $this->results->count(), fn () => $this->result_path !== null ? 1 : 0),
+            'event' => $this->whenLoaded('event', fn () => $this->event ? [
+                'id' => $this->event->id,
+                'title' => $this->event->title,
+                'location' => $this->event->location,
+                'starts_at' => $this->event->starts_at?->toIso8601String(),
+                'ends_at' => $this->event->ends_at?->toIso8601String(),
+                'flyer_url' => $this->event->flyer_path ? Storage::disk('public')->url($this->event->flyer_path) : null,
+            ] : null),
+            'ticket' => $this->whenLoaded('registration', fn () => $this->registration ? [
+                'ticket_code' => $this->registration->ticket_code,
+                'status' => $this->registration->status,
+                'qty' => $this->registration->qty,
+                'attendee_name' => $this->registration->attendee_name,
+                'attendee_phone' => $this->registration->attendee_phone,
+                'checked_in_at' => $this->registration->checked_in_at?->toIso8601String(),
+            ] : null),
         ];
     }
 }

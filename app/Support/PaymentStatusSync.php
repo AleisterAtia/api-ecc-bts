@@ -41,7 +41,16 @@ class PaymentStatusSync
             ]);
 
             if ($orderStatus) {
-                $locked->order()->update(['status' => $orderStatus]);
+                $order = $locked->order;
+                if ($order) {
+                    $order->update(['status' => $orderStatus]);
+
+                    if ($orderStatus === 'paid') {
+                        EventRegistrationService::issueForOrder($order);
+                    } elseif (in_array($orderStatus, ['cancelled', 'expired', 'failed'])) {
+                        EventRegistrationService::cancelForOrder($order);
+                    }
+                }
             }
         });
     }

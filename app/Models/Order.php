@@ -36,6 +36,11 @@ class Order extends Model
         return $this->hasOne(Testimonial::class);
     }
 
+    public function registrations(): HasMany
+    {
+        return $this->hasMany(EventRegistration::class);
+    }
+
     /**
      * Check if ALL items in this order are events (no services).
      */
@@ -55,10 +60,37 @@ class Order extends Model
             && $this->items->contains(fn ($item) => $item->event_id !== null);
     }
 
+    public function canReview(): bool
+    {
+        if ($this->status !== 'paid') {
+            return false;
+        }
+
+        $this->loadMissing(['items.event', 'items.registration']);
+
+        if ($this->items->isEmpty()) {
+            return false;
+        }
+
+        return $this->items->every(function (OrderItem $item): bool {
+            if (! $item->isEvent()) {
+                return $item->result_delivered_at !== null;
+            }
+
+            if ($item->registration?->status === EventRegistration::STATUS_CHECKED_IN) {
+                return true;
+            }
+
+            $cutoff = $item->event?->ends_at ?? $item->event?->starts_at;
+
+            return $cutoff !== null && now()->greaterThanOrEqualTo($cutoff);
+        });
+    }
+
     public static function findAccessibleOrFail(string $orderNo, Request $request): self
     {
         $order = static::where('order_no', $orderNo)
-            ->with(['items.service', 'items.event', 'items.attachments', 'payments'])
+            ->with(['items.service', 'items.event', 'items.attachments', 'items.registration', 'payments'])
             ->firstOrFail();
 
         if ($request->user()?->id !== $order->user_id) {

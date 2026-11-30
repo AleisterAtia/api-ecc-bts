@@ -19,6 +19,7 @@ use App\Http\Controllers\Api\ServiceController;
 use App\Http\Controllers\Api\SiteConfigController;
 use App\Http\Controllers\Api\StatController;
 use App\Http\Controllers\Api\TestimonialController;
+use App\Http\Controllers\Api\TicketController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('categories', [CategoryController::class, 'index']);
@@ -103,6 +104,9 @@ Route::middleware('auth:sanctum')->group(function () {
     // sepertiga polling kena 429.
     Route::get('orders', [OrderController::class, 'index'])->middleware('throttle:40,1');
     Route::get('orders/{order_no}/items/{item_id}/attachment', [OrderController::class, 'downloadAttachment']);
+
+    Route::get('tickets', [TicketController::class, 'index']);
+    Route::get('tickets/{ticket_code}', [TicketController::class, 'show']);
 
     // Lonceng notifikasi — di-polling tiap 2 detik sebagai cadangan untuk
     // pelanggan yang menolak izin notifikasi browser.

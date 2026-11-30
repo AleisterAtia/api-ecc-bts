@@ -45,6 +45,11 @@ class Event extends Model
         return $this->hasMany(OrderItem::class);
     }
 
+    public function registrations(): HasMany
+    {
+        return $this->hasMany(EventRegistration::class);
+    }
+
     /**
      * Count active/reserved registrations (paid or in-progress orders, excluding cancelled/failed/expired).
      */
