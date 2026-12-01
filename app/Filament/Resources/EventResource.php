@@ -51,9 +51,11 @@ class EventResource extends Resource
                     ->label('Lokasi')
                     ->maxLength(160),
                 Forms\Components\DateTimePicker::make('starts_at')
-                    ->label('Mulai'),
+                    ->label('Mulai (WIB)')
+                    ->timezone('Asia/Jakarta'),
                 Forms\Components\DateTimePicker::make('ends_at')
-                    ->label('Selesai')
+                    ->label('Selesai (WIB)')
+                    ->timezone('Asia/Jakarta')
                     ->after('starts_at'),
                 Forms\Components\TextInput::make('sort_order')
                     ->label('Urutan')
@@ -81,7 +83,8 @@ class EventResource extends Resource
                     ->label('Pendaftaran Dibuka')
                     ->default(true),
                 Forms\Components\DateTimePicker::make('registration_deadline')
-                    ->label('Batas Pendaftaran')
+                    ->label('Batas Pendaftaran (WIB)')
+                    ->timezone('Asia/Jakarta')
                     ->nullable(),
             ]);
     }
@@ -106,11 +109,11 @@ class EventResource extends Resource
                     ->label('Lokasi'),
                 Tables\Columns\TextColumn::make('starts_at')
                     ->label('Mulai')
-                    ->dateTime()
+                    ->dateTime(timezone: 'Asia/Jakarta')
                     ->sortable(),
                 Tables\Columns\TextColumn::make('ends_at')
                     ->label('Selesai')
-                    ->dateTime()
+                    ->dateTime(timezone: 'Asia/Jakarta')
                     ->sortable(),
                 Tables\Columns\IconColumn::make('is_active')
                     ->label('Aktif')
