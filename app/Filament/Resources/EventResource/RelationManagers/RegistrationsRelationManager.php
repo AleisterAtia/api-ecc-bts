@@ -70,7 +70,7 @@ class RegistrationsRelationManager extends RelationManager
                     }),
                 Tables\Columns\TextColumn::make('checked_in_at')
                     ->label('Waktu Check-in')
-                    ->dateTime('d M Y, H:i')
+                    ->dateTime('d M Y, H:i', 'Asia/Jakarta')
                     ->placeholder('-')
                     ->sortable(),
             ])
